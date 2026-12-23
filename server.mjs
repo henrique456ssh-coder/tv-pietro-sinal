@@ -14,6 +14,7 @@ fs.mkdirSync(HLS_DIR, { recursive: true });
 
 // Desenhos de dominio publico (arquivos MP4 do Internet Archive)
 const VIDEOS = [
+  'https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4',
   'https://archive.org/download/POPEYEMeetsSindbadTheSailor1936/POPEYE%20meets%20Sindbad%20The%20Sailor%20(1936).mp4',
   'https://archive.org/download/bb_snow_white/bb_snow_white_512kb.mp4',
   'https://archive.org/download/superman_1941/superman_1941_512kb.mp4',
@@ -37,6 +38,7 @@ function startFfmpeg() {
   const args = [
     '-hide_banner', '-loglevel', 'warning',
     '-re',                       // le na velocidade real (tempo real)
+    '-rw_timeout', '15000000',   // nao fica preso num video remoto parado (15s)
     '-stream_loop', '-1',        // loop infinito da lista
     '-f', 'concat', '-safe', '0',
     '-protocol_whitelist', 'file,http,https,tcp,tls,crypto,httpproxy',
@@ -61,6 +63,26 @@ function startFfmpeg() {
   });
 }
 startFfmpeg();
+
+// Vigia: se a playlist parar de avancar (ffmpeg travado), reinicia a transmissao
+let lastPlaylistMtime = 0;
+let staleChecks = 0;
+setInterval(() => {
+  try {
+    const st = fs.statSync(path.join(HLS_DIR, 'live.m3u8'));
+    if (st.mtimeMs === lastPlaylistMtime) {
+      staleChecks++;
+      if (staleChecks >= 5 && ffmpeg) { // ~30s sem segmento novo
+        console.log('[tv-pietro] playlist parada; reiniciando ffmpeg');
+        staleChecks = 0;
+        ffmpeg.kill('SIGKILL'); // o handler de exit agenda a reinicializacao
+      }
+    } else {
+      lastPlaylistMtime = st.mtimeMs;
+      staleChecks = 0;
+    }
+  } catch { /* playlist ainda nao existe */ }
+}, 6000);
 
 const MIME = {
   '.m3u8': 'application/vnd.apple.mpegurl',
