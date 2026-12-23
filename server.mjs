@@ -11,6 +11,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 8080;
 const HLS_DIR = path.join(__dirname, 'hls');
 fs.mkdirSync(HLS_DIR, { recursive: true });
+const UPLOAD_DIR = path.join(__dirname, 'uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 // Desenhos de dominio publico (arquivos MP4 do Internet Archive)
 let VIDEOS = [
@@ -140,6 +142,11 @@ small{color:#aaa}</style></head>
 <textarea id="novas" rows="4" placeholder="https://.../filme1.mp4&#10;https://.../filme2.mp4"></textarea>
 <button onclick="adicionar()">Adicionar e atualizar sinal</button>
 <button class="sec" onclick="reiniciar()">🔄 Reiniciar transmissão</button></div>
+<div class="card"><h2>📁 Enviar arquivo de vídeo</h2>
+<small>MP4, MOV, WEBM ou MKV do seu celular/computador. Entra na grade e o sinal atualiza. Arquivo fica guardado enquanto o serviço estiver no ar.</small>
+<input id="arquivos" type="file" accept="video/*,.mkv" multiple>
+<button onclick="enviar()">Enviar e colocar na transmissão</button>
+<p id="upstatus"></p></div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
 <script>
@@ -166,6 +173,12 @@ async function remover(i){if(confirm('Remover este vídeo da grade?')){await api
 async function mover(i,d){await api('POST','/api/admin/move',{index:i,dir:d});await carregar();}
 async function agora(i){await api('POST','/api/admin/playnow',{index:i});await carregar();alert('Colocando no ar agora');}
 async function reiniciar(){await api('POST','/api/admin/restart',{});alert('Transmissão reiniciando');}
+async function enviar(){const fs2=document.getElementById('arquivos').files;if(!fs2.length){alert('Escolhe um arquivo primeiro');return;}
+const st=document.getElementById('upstatus');
+for(const f of fs2){st.textContent='Enviando '+f.name+' ('+Math.round(f.size/1048576)+' MB)...';
+const r=await fetch('/api/admin/upload?name='+encodeURIComponent(f.name),{method:'POST',headers:{'x-admin-password':pw,'Content-Type':'application/octet-stream'},body:f});
+if(!r.ok){st.textContent='Erro ao enviar '+f.name;return;}}
+st.textContent='✅ Enviado! Sinal atualizando.';document.getElementById('arquivos').value='';await carregar();}
 if(pw)carregar().catch(()=>{});
 </script></main></body></html>`;
 
@@ -202,6 +215,20 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/admin/state') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, live, videos: VIDEOS }));
+    }
+    if (url.pathname === '/api/admin/upload' && req.method === 'POST') {
+      const rawName = path.basename(url.searchParams.get('name') || 'video.mp4').replace(/[^a-zA-Z0-9._-]/g, '_');
+      if (!/\.(mp4|mov|webm|mkv|avi)$/i.test(rawName)) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: false, error: 'formato nao aceito' })); }
+      const dest = path.join(UPLOAD_DIR, Date.now() + '-' + rawName);
+      const out = fs.createWriteStream(dest);
+      let size = 0; const MAX = 800 * 1024 * 1024;
+      req.on('data', (c) => { size += c.length; if (size > MAX) req.destroy(); });
+      req.pipe(out);
+      out.on('finish', () => { VIDEOS.push(dest); restartStream();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, videos: VIDEOS })); });
+      out.on('error', () => { res.writeHead(500); res.end('erro'); });
+      return;
     }
     const body = await readBody(req);
     if (url.pathname === '/api/admin/add' && (body.url || Array.isArray(body.urls))) {
