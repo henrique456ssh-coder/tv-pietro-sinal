@@ -116,34 +116,59 @@ else if(window.Hls&&Hls.isSupported()){const h=new Hls();h.loadSource(src);h.att
 
 const ADMIN_PAGE = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>TV Pietro - Admin</title>
-<style>body{background:#000;color:#fff;font-family:system-ui;margin:0;padding:16px}main{max-width:720px;margin:auto}
-input,button{font-size:16px;padding:10px;border-radius:8px;border:1px solid #444;background:#111;color:#fff;width:100%;box-sizing:border-box;margin:6px 0}
-button{background:#16a34a;border:0;font-weight:700}.del{background:#b91c1c;width:auto;padding:6px 10px}
-li{margin:8px 0;word-break:break-all}.badge{background:#c00;padding:2px 8px;border-radius:4px;font-size:12px}</style></head>
-<body><main><h1>TV Pietro <span class="badge">ADMIN</span></h1>
-<div id="login"><p>Senha do admin:</p><input id="pw" type="password" autocomplete="current-password">
+<style>
+*{box-sizing:border-box}body{background:#0a0a0a;color:#fff;font-family:system-ui;margin:0;padding:16px}
+main{max-width:760px;margin:auto}h1{font-size:24px}h2{font-size:18px;margin-top:28px}
+.card{background:#151515;border:1px solid #2a2a2a;border-radius:16px;padding:16px;margin:14px 0}
+input,textarea,button{font-size:16px;padding:12px;border-radius:10px;border:1px solid #333;background:#0f0f0f;color:#fff;width:100%;margin:6px 0}
+button{background:#16a34a;border:0;font-weight:700;cursor:pointer}button.sec{background:#262626}
+.badge{background:#dc2626;padding:3px 9px;border-radius:99px;font-size:12px;vertical-align:middle}
+.item{display:flex;gap:8px;align-items:center;background:#1c1c1c;border-radius:12px;padding:10px;margin:8px 0}
+.item span{flex:1;word-break:break-all;font-size:14px}.item button{width:auto;padding:8px 10px;margin:0;font-size:14px}
+.del{background:#b91c1c}.play{background:#2563eb}video{width:100%;aspect-ratio:16/9;background:#000;border-radius:12px}
+small{color:#aaa}</style></head>
+<body><main><h1>📺 TV Pietro <span class="badge">ADMIN DO SINAL</span></h1>
+<div class="card" id="login"><p>Senha do admin:</p>
+<input id="pw" type="password" autocomplete="current-password" placeholder="Sua senha">
 <button onclick="entrar()">Entrar</button></div>
 <div id="painel" style="display:none">
-<p id="status"></p>
-<h2>Programação do sinal</h2><ol id="lista"></ol>
-<h2>Adicionar vídeo (MP4 livre ou seu)</h2>
-<input id="nova" placeholder="https://.../video.mp4">
-<button onclick="adicionar()">Adicionar e reiniciar sinal</button>
-<button onclick="reiniciar()">Reiniciar transmissão</button>
-<p>Sinal: <code>/live.m3u8</code></p></div>
+<div class="card"><p id="status"></p><video id="previa" controls autoplay muted playsinline></video>
+<small>Prévia do sinal ao vivo · endereço: /live.m3u8</small></div>
+<div class="card"><h2>🎬 Programação do sinal</h2><div id="lista"></div></div>
+<div class="card"><h2>➕ Adicionar vídeos</h2>
+<small>Um link MP4 por linha (filme livre ou seu). Link do YouTube não entra no sinal — YouTube vai na página do canal, pelo painel de lá.</small>
+<textarea id="novas" rows="4" placeholder="https://.../filme1.mp4&#10;https://.../filme2.mp4"></textarea>
+<button onclick="adicionar()">Adicionar e atualizar sinal</button>
+<button class="sec" onclick="reiniciar()">🔄 Reiniciar transmissão</button></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
 <script>
 let pw=sessionStorage.getItem('pw')||'';
-async function api(metodo,rota,corpo){const r=await fetch(rota,{method:metodo,headers:{'Content-Type':'application/json','x-admin-password':pw},body:corpo?JSON.stringify(corpo):undefined});if(!r.ok)throw new Error(await r.text());return r.json();}
+async function api(m,rota,corpo){const r=await fetch(rota,{method:m,headers:{'Content-Type':'application/json','x-admin-password':pw},body:corpo?JSON.stringify(corpo):undefined});if(!r.ok)throw new Error(await r.text());return r.json();}
+function nome(u){try{return decodeURIComponent(u.split('/').pop())||u}catch(e){return u}}
 async function carregar(){const s=await api('GET','/api/admin/state');
-document.getElementById('status').textContent='Status: '+(s.live?'AO VIVO':'parado')+' · '+s.videos.length+' vídeos na grade';
-document.getElementById('lista').innerHTML=s.videos.map((v,i)=>'<li>'+v+' <button class="del" onclick="remover('+i+')">Remover</button></li>').join('');
-document.getElementById('login').style.display='none';document.getElementById('painel').style.display='block';}
-async function entrar(){pw=document.getElementById('pw').value;sessionStorage.setItem('pw',pw);try{await carregar();}catch(e){alert('Senha errada');}}
-async function adicionar(){const url=document.getElementById('nova').value.trim();if(!url)return;await api('POST','/api/admin/add',{url});document.getElementById('nova').value='';await carregar();}
-async function remover(i){await api('POST','/api/admin/remove',{index:i});await carregar();}
+document.getElementById('status').innerHTML=(s.live?'🔴 <b>AO VIVO</b>':'⚫ Parado')+' · '+s.videos.length+' vídeos na grade';
+document.getElementById('lista').innerHTML=s.videos.map((v,i)=>'<div class="item"><span><b>'+(i+1)+'.</b> '+nome(v)+'</span>'+
+'<button class="play" onclick="agora('+i+')">▶ Agora</button>'+
+'<button class="sec" onclick="mover('+i+',-1)">↑</button><button class="sec" onclick="mover('+i+',1)">↓</button>'+
+'<button class="del" onclick="remover('+i+')">✕</button></div>').join('');
+document.getElementById('login').style.display='none';document.getElementById('painel').style.display='block';
+const v=document.getElementById('previa');if(!v.src&&!v.dataset.ok){v.dataset.ok=1;
+if(v.canPlayType('application/vnd.apple.mpegurl'))v.src='/live.m3u8';
+else if(window.Hls&&Hls.isSupported()){const h=new Hls();h.loadSource('/live.m3u8');h.attachMedia(v);}}}
+async function entrar(){pw=document.getElementById('pw').value;sessionStorage.setItem('pw',pw);try{await carregar()}catch(e){alert('Senha errada')}}
+async function adicionar(){const urls=document.getElementById('novas').value.split(/\s+/).filter(Boolean);
+const yt=urls.filter(u=>/youtube\.com|youtu\.be/.test(u));
+if(yt.length)alert('Link do YouTube não entra no sinal. Coloca ele na página do canal, pelo painel de lá.');
+const mp4=urls.filter(u=>!/youtube\.com|youtu\.be/.test(u));
+if(mp4.length){await api('POST','/api/admin/add',{urls:mp4});document.getElementById('novas').value='';await carregar();}}
+async function remover(i){if(confirm('Remover este vídeo da grade?')){await api('POST','/api/admin/remove',{index:i});await carregar();}}
+async function mover(i,d){await api('POST','/api/admin/move',{index:i,dir:d});await carregar();}
+async function agora(i){await api('POST','/api/admin/playnow',{index:i});await carregar();alert('Colocando no ar agora');}
 async function reiniciar(){await api('POST','/api/admin/restart',{});alert('Transmissão reiniciando');}
 if(pw)carregar().catch(()=>{});
 </script></main></body></html>`;
+
 
 function isAdmin(req) {
   return ADMIN_PASSWORD && req.headers['x-admin-password'] === ADMIN_PASSWORD;
@@ -179,8 +204,15 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ ok: true, live, videos: VIDEOS }));
     }
     const body = await readBody(req);
-    if (url.pathname === '/api/admin/add' && /^https?:\/\//.test(body.url || '')) {
-      VIDEOS.push(body.url); restartStream();
+    if (url.pathname === '/api/admin/add' && (body.url || Array.isArray(body.urls))) {
+      const urls = (Array.isArray(body.urls) ? body.urls : [body.url]).filter(u => /^https?:\/\//.test(u || '') && !/youtube\.com|youtu\.be/.test(u));
+      if (!urls.length) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: false, error: 'nenhum link valido' })); }
+      VIDEOS.push(...urls); restartStream();
+    } else if (url.pathname === '/api/admin/move' && Number.isInteger(body.index)) {
+      const j = body.index + (body.dir < 0 ? -1 : 1);
+      if (j >= 0 && j < VIDEOS.length) { [VIDEOS[body.index], VIDEOS[j]] = [VIDEOS[j], VIDEOS[body.index]]; restartStream(); }
+    } else if (url.pathname === '/api/admin/playnow' && Number.isInteger(body.index) && VIDEOS[body.index]) {
+      const [v] = VIDEOS.splice(body.index, 1); VIDEOS.unshift(v); restartStream();
     } else if (url.pathname === '/api/admin/remove' && Number.isInteger(body.index) && VIDEOS.length > 1) {
       VIDEOS.splice(body.index, 1); restartStream();
     } else if (url.pathname === '/api/admin/restart') {
