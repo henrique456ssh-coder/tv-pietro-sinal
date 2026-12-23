@@ -1,0 +1,1 @@
+{"description":"Sinal ao vivo HLS 24h da TV Pietro (desenhos de dominio publico em loop)","engines":{"node":">=22"},"name":"tv-pietro-sinal","private":true,"scripts":{"start":"node server.mjs"},"type":"module","version":"1.0.0"}
