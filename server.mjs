@@ -138,8 +138,8 @@ small{color:#aaa}</style></head>
 <small>Prévia do sinal ao vivo · endereço: /live.m3u8</small></div>
 <div class="card"><h2>🎬 Programação do sinal</h2><div id="lista"></div></div>
 <div class="card"><h2>➕ Adicionar vídeos</h2>
-<small>Um link MP4 por linha (filme livre ou seu). Link do YouTube não entra no sinal — YouTube vai na página do canal, pelo painel de lá.</small>
-<textarea id="novas" rows="4" placeholder="https://.../filme1.mp4&#10;https://.../filme2.mp4"></textarea>
+<small>Um link por linha: MP4, M3U8 (sinal HLS seu ou livre) ou M3U (lista — eu pego os vídeos dela). Link do YouTube não entra no sinal — YouTube vai na página do canal, pelo painel de lá.</small>
+<textarea id="novas" rows="4" placeholder="https://.../filme.mp4&#10;https://.../sinal.m3u8&#10;https://.../lista.m3u"></textarea>
 <button onclick="adicionar()">Adicionar e atualizar sinal</button>
 <button class="sec" onclick="reiniciar()">🔄 Reiniciar transmissão</button></div>
 <div class="card"><h2>📁 Enviar arquivo de vídeo</h2>
@@ -232,7 +232,21 @@ const server = http.createServer(async (req, res) => {
     }
     const body = await readBody(req);
     if (url.pathname === '/api/admin/add' && (body.url || Array.isArray(body.urls))) {
-      const urls = (Array.isArray(body.urls) ? body.urls : [body.url]).filter(u => /^https?:\/\//.test(u || '') && !/youtube\.com|youtu\.be/.test(u));
+      let urls = (Array.isArray(body.urls) ? body.urls : [body.url]).filter(u => /^https?:\/\//.test(u || '') && !/youtube\.com|youtu\.be/.test(u));
+      // Lista .m3u: baixa e extrai os links de video dela
+      const expanded = [];
+      for (const u of urls) {
+        if (/\.m3u(\?|$)/i.test(u)) {
+          try {
+            const txt = await (await fetch(u)).text();
+            for (const line of txt.split(/\r?\n/)) {
+              const t = line.trim();
+              if (/^https?:\/\//.test(t)) expanded.push(t);
+            }
+          } catch { /* lista inacessivel: ignora */ }
+        } else expanded.push(u);
+      }
+      urls = expanded.slice(0, 100);
       if (!urls.length) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: false, error: 'nenhum link valido' })); }
       VIDEOS.push(...urls); restartStream();
     } else if (url.pathname === '/api/admin/move' && Number.isInteger(body.index)) {
