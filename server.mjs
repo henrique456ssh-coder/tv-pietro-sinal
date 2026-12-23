@@ -13,7 +13,7 @@ const HLS_DIR = path.join(__dirname, 'hls');
 fs.mkdirSync(HLS_DIR, { recursive: true });
 
 // Desenhos de dominio publico (arquivos MP4 do Internet Archive)
-const VIDEOS = [
+let VIDEOS = [
   'https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4',
   'https://archive.org/download/POPEYEMeetsSindbadTheSailor1936/POPEYE%20meets%20Sindbad%20The%20Sailor%20(1936).mp4',
   'https://archive.org/download/bb_snow_white/bb_snow_white_512kb.mp4',
@@ -29,7 +29,11 @@ const VIDEOS = [
 
 // Lista concat do ffmpeg (loop infinito com -stream_loop -1)
 const listFile = path.join(__dirname, 'playlist.txt');
-fs.writeFileSync(listFile, VIDEOS.map(u => `file '${u}'`).join('\n') + '\n');
+function writeList() {
+  fs.writeFileSync(listFile, VIDEOS.map(u => `file '${u.replace(/'/g, '')}'`).join('\n') + '\n');
+}
+writeList();
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 
 let ffmpeg = null;
 let restartTimer = null;
@@ -63,6 +67,11 @@ function startFfmpeg() {
   });
 }
 startFfmpeg();
+
+function restartStream() {
+  writeList();
+  if (ffmpeg) ffmpeg.kill('SIGKILL'); // exit handler reinicia em 3s
+}
 
 // Vigia: se a playlist parar de avancar (ffmpeg travado), reinicia a transmissao
 let lastPlaylistMtime = 0;
@@ -105,7 +114,49 @@ if(v.canPlayType('application/vnd.apple.mpegurl')){v.src=src;}
 else if(window.Hls&&Hls.isSupported()){const h=new Hls();h.loadSource(src);h.attachMedia(v);}</script>
 </body></html>`;
 
-const server = http.createServer((req, res) => {
+const ADMIN_PAGE = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>TV Pietro - Admin</title>
+<style>body{background:#000;color:#fff;font-family:system-ui;margin:0;padding:16px}main{max-width:720px;margin:auto}
+input,button{font-size:16px;padding:10px;border-radius:8px;border:1px solid #444;background:#111;color:#fff;width:100%;box-sizing:border-box;margin:6px 0}
+button{background:#16a34a;border:0;font-weight:700}.del{background:#b91c1c;width:auto;padding:6px 10px}
+li{margin:8px 0;word-break:break-all}.badge{background:#c00;padding:2px 8px;border-radius:4px;font-size:12px}</style></head>
+<body><main><h1>TV Pietro <span class="badge">ADMIN</span></h1>
+<div id="login"><p>Senha do admin:</p><input id="pw" type="password" autocomplete="current-password">
+<button onclick="entrar()">Entrar</button></div>
+<div id="painel" style="display:none">
+<p id="status"></p>
+<h2>Programação do sinal</h2><ol id="lista"></ol>
+<h2>Adicionar vídeo (MP4 livre ou seu)</h2>
+<input id="nova" placeholder="https://.../video.mp4">
+<button onclick="adicionar()">Adicionar e reiniciar sinal</button>
+<button onclick="reiniciar()">Reiniciar transmissão</button>
+<p>Sinal: <code>/live.m3u8</code></p></div>
+<script>
+let pw=sessionStorage.getItem('pw')||'';
+async function api(metodo,rota,corpo){const r=await fetch(rota,{method:metodo,headers:{'Content-Type':'application/json','x-admin-password':pw},body:corpo?JSON.stringify(corpo):undefined});if(!r.ok)throw new Error(await r.text());return r.json();}
+async function carregar(){const s=await api('GET','/api/admin/state');
+document.getElementById('status').textContent='Status: '+(s.live?'AO VIVO':'parado')+' · '+s.videos.length+' vídeos na grade';
+document.getElementById('lista').innerHTML=s.videos.map((v,i)=>'<li>'+v+' <button class="del" onclick="remover('+i+')">Remover</button></li>').join('');
+document.getElementById('login').style.display='none';document.getElementById('painel').style.display='block';}
+async function entrar(){pw=document.getElementById('pw').value;sessionStorage.setItem('pw',pw);try{await carregar();}catch(e){alert('Senha errada');}}
+async function adicionar(){const url=document.getElementById('nova').value.trim();if(!url)return;await api('POST','/api/admin/add',{url});document.getElementById('nova').value='';await carregar();}
+async function remover(i){await api('POST','/api/admin/remove',{index:i});await carregar();}
+async function reiniciar(){await api('POST','/api/admin/restart',{});alert('Transmissão reiniciando');}
+if(pw)carregar().catch(()=>{});
+</script></main></body></html>`;
+
+function isAdmin(req) {
+  return ADMIN_PASSWORD && req.headers['x-admin-password'] === ADMIN_PASSWORD;
+}
+function readBody(req) {
+  return new Promise((resolve) => {
+    let d = '';
+    req.on('data', (c) => { d += c; if (d.length > 100000) req.destroy(); });
+    req.on('end', () => { try { resolve(JSON.parse(d || '{}')); } catch { resolve({}); } });
+  });
+}
+
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
@@ -115,6 +166,31 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/' || url.pathname === '/index.html') {
     res.writeHead(200, { 'Content-Type': MIME['.html'] });
     return res.end(PAGE);
+  }
+  if (url.pathname === '/admin') {
+    res.writeHead(200, { 'Content-Type': MIME['.html'] });
+    return res.end(ADMIN_PAGE);
+  }
+  if (url.pathname.startsWith('/api/admin/')) {
+    if (!isAdmin(req)) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: false, error: 'senha errada' })); }
+    const live = fs.existsSync(path.join(HLS_DIR, 'live.m3u8'));
+    if (url.pathname === '/api/admin/state') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, live, videos: VIDEOS }));
+    }
+    const body = await readBody(req);
+    if (url.pathname === '/api/admin/add' && /^https?:\/\//.test(body.url || '')) {
+      VIDEOS.push(body.url); restartStream();
+    } else if (url.pathname === '/api/admin/remove' && Number.isInteger(body.index) && VIDEOS.length > 1) {
+      VIDEOS.splice(body.index, 1); restartStream();
+    } else if (url.pathname === '/api/admin/restart') {
+      restartStream();
+    } else {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: false, error: 'pedido invalido' }));
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, videos: VIDEOS }));
   }
   if (url.pathname === '/health') {
     const live = fs.existsSync(path.join(HLS_DIR, 'live.m3u8'));
